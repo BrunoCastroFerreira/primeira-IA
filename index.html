@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>🎬CineQuiz🎬</title>
+
+<style>
+/* 🎭 FUNDO CINEMA + CORTINAS */
+body {
+    margin: 0;
+    font-family: 'Arial', sans-serif;
+    color: white;
+    text-align: center;
+    background: radial-gradient(circle at center, #1a1a1a 0%, #000000 100%);
+    overflow-x: hidden;
+}
+
+body::before,
+body::after {
+    content: "";
+    position: fixed;
+    top: 0;
+    width: 25%;
+    height: 100%;
+    background: linear-gradient(to bottom, #5b0000, #8b0000, #5b0000);
+    z-index: -1;
+}
+
+body::before {
+    left: 0;
+    box-shadow: inset -10px 0 30px rgba(0,0,0,0.6);
+}
+
+body::after {
+    right: 0;
+    box-shadow: inset 10px 0 30px rgba(0,0,0,0.6);
+}
+
+h1 {
+    color: gold;
+    letter-spacing: 2px;
+}
+
+.container {
+    padding: 20px;
+}
+
+button {
+    background: red;
+    color: white;
+    border: none;
+    padding: 12px 25px;
+    font-size: 18px;
+    cursor: pointer;
+    border-radius: 8px;
+}
+
+button:hover {
+    background: darkred;
+}
+
+#quiz-box {
+    margin-top: 20px;
+}
+
+#question {
+    font-size: 22px;
+    margin-bottom: 15px;
+}
+
+#timer {
+    font-size: 28px;
+    color: gold;
+}
+
+/* CAMERA + BOXES */
+#camera-area {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 15px;
+}
+
+.sideBox {
+    width: 90px;
+    height: 120px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    font-weight: bold;
+    border-radius: 10px;
+    font-size: 16px;
+}
+
+.sideBox span {
+    font-size: 22px;
+}
+
+.green {
+    border: 3px solid #00ff88;
+    color: #00ff88;
+}
+
+.red {
+    border: 3px solid #ff3b3b;
+    color: #ff3b3b;
+}
+
+canvas {
+    border: 3px solid gold;
+    border-radius: 10px;
+    margin-top: 10px;
+}
+
+.hidden {
+    display: none;
+}
+
+#result {
+    margin-top: 20px;
+    background: #111;
+    padding: 20px;
+    border-radius: 10px;
+}
+</style>
+</head>
+
+<body>
+
+<div class="container">
+    <h1>🎬 CineQuiz 🎬</h1>
+
+    <button onclick="init()">Começar</button>
+
+    <div id="quiz-box" class="hidden">
+        <div id="question"></div>
+        <div id="timer">5</div>
+
+        <div id="camera-area">
+            <div id="yesBox" class="sideBox green">SIM<br><span>0%</span></div>
+
+            <canvas id="canvas"></canvas>
+
+            <div id="noBox" class="sideBox red">NÃO<br><span>0%</span></div>
+        </div>
+    </div>
+
+    <div id="result" class="hidden"></div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@1.3.1/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@teachablemachine/pose@0.8/dist/teachablemachine-pose.min.js"></script>
+
+<script>
+const URL = "./my_model/";
+
+let model, webcam, ctx;
+let currentQuestion = 0;
+let timer = 5;
+let interval;
+let score = 0;
+
+const questions = [
+    { q: "Titanic ganhou Oscar de Melhor Filme?", a: "Sim" },
+    { q: "O Batman é da Marvel?", a: "Não" },
+    { q: "Avatar é o filme mais lucrativo da história?", a: "Sim" },
+    { q: "Harry Potter é um mago?", a: "Não" },
+    { q: "A saga Vingadores possui quatro filmes principais?", a: "Sim" }
+];
+
+let userAnswers = [];
+
+async function init() {
+    document.querySelector("button").classList.add("hidden");
+    document.getElementById("quiz-box").classList.remove("hidden");
+
+    const modelURL = URL + "model.json";
+    const metadataURL = URL + "metadata.json";
+
+    model = await tmPose.load(modelURL, metadataURL);
+
+    webcam = new tmPose.Webcam(300, 300, true);
+    await webcam.setup();
+    await webcam.play();
+
+    const canvas = document.getElementById("canvas");
+    canvas.width = 300;
+    canvas.height = 300;
+    ctx = canvas.getContext("2d");
+
+    startQuiz();
+    window.requestAnimationFrame(loop);
+}
+
+function startQuiz() {
+    currentQuestion = 0;
+    userAnswers = [];
+    score = 0;
+    nextQuestion();
+}
+
+function nextQuestion() {
+    if (currentQuestion >= questions.length) {
+        showResult();
+        return;
+    }
+
+    document.getElementById("question").innerText = questions[currentQuestion].q;
+
+    timer = 5;
+    document.getElementById("timer").innerText = timer;
+
+    interval = setInterval(async () => {
+        timer--;
+        document.getElementById("timer").innerText = timer;
+
+        if (timer === 0) {
+            clearInterval(interval);
+            const answer = await getPrediction();
+            userAnswers.push(answer);
+            currentQuestion++;
+            nextQuestion();
+        }
+    }, 1000);
+}
+
+async function loop() {
+    webcam.update();
+    draw();
+    await predictLive();
+    window.requestAnimationFrame(loop);
+}
+
+function draw() {
+    ctx.drawImage(webcam.canvas, 0, 0);
+}
+
+async function predictLive() {
+    const { posenetOutput } = await model.estimatePose(webcam.canvas);
+    const prediction = await model.predict(posenetOutput);
+
+    let yesProb = 0;
+    let noProb = 0;
+
+    prediction.forEach(p => {
+        if (p.className.toLowerCase() === "yes") yesProb = p.probability;
+        if (p.className.toLowerCase() === "no") noProb = p.probability;
+    });
+
+    document.querySelector("#yesBox span").innerText = (yesProb * 100).toFixed(0) + "%";
+    document.querySelector("#noBox span").innerText = (noProb * 100).toFixed(0) + "%";
+}
+
+async function getPrediction() {
+    const { posenetOutput } = await model.estimatePose(webcam.canvas);
+    const prediction = await model.predict(posenetOutput);
+
+    let best = prediction.reduce((prev, current) =>
+        (prev.probability > current.probability) ? prev : current
+    );
+
+    return best.className;
+}
+
+function showResult() {
+    document.getElementById("quiz-box").classList.add("hidden");
+
+    score = 0;
+    let html = "<h2>🎬Resultados🎬</h2>";
+
+    questions.forEach((q, i) => {
+
+        const user = userAnswers[i].toLowerCase();
+        const correct = q.a.toLowerCase();
+
+        if (user === correct) score++;
+
+        html += `<p>${q.q}<br>
+        Sua resposta: <b>${user === "yes" ? "Sim" : "Não"}</b> |
+        Correto: <b>${q.a}</b></p>`;
+    });
+
+    let message = "";
+
+    if (score === 0) {
+        message = "💀 Nenhum acerto... você ainda não entrou no mundo do cinema!";
+    } 
+    else if (score <= 2) {
+        message = "🍿 Você está começando a entender o cinema!";
+    } 
+    else if (score <= 4) {
+        message = "🎥 Muito bom! Você conhece bem filmes!";
+    } 
+    else {
+        message = "🏆 PERFEITO! Você é um mestre do cinema!";
+    }
+
+    html += `<hr><h3>Acertos: ${score}/5</h3>`;
+    html += `<h2>${message}</h2>`;
+    html += `<button onclick="location.reload()">Reiniciar</button>`;
+
+    const resultDiv = document.getElementById("result");
+    resultDiv.innerHTML = html;
+    resultDiv.classList.remove("hidden");
+}
+</script>
+
+</body>
+</html>
